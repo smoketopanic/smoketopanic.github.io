@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Люблю тебя ❤️</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: #12040a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+    color: #ffe4ec;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    pointer-events: none;
+  }
+  #intro {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at center, #2d0817 0%, #12040a 72%);
+    transition: opacity 0.65s ease, visibility 0.65s ease;
+  }
+  #intro.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #openBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 34px;
+    font-family: inherit;
+    font-size: 20px;
+    letter-spacing: 0.06em;
+    color: #ffe8ef;
+    background: rgba(58, 14, 31, 0.95);
+    border: 1px solid rgba(255, 130, 165, 0.65);
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: 0 0 28px rgba(255, 65, 115, 0.36);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  #openBtn:active { transform: scale(0.95); }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 22px rgba(255, 65, 115, 0.28); }
+    50% { box-shadow: 0 0 38px rgba(255, 80, 130, 0.55); }
+  }
+  #title {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 24px);
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: clamp(21px, 5.8vw, 27px);
+    letter-spacing: 0.07em;
+    color: #fff0f5;
+    text-shadow: 0 0 14px rgba(255, 75, 125, 0.8);
+    pointer-events: none;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.5s ease 0.15s;
+    z-index: 10;
+  }
+  #title.visible { opacity: 1; }
+  .cursor {
+    display: inline-block;
+    width: 8px;
+    height: 1.05em;
+    background: #ff7aa2;
+    vertical-align: -2px;
+    margin-left: 3px;
+    animation: blink 0.9s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="intro">
+  <button id="openBtn" type="button" onclick="window.__startHeart()">
+    <span>для тебя</span>
+    <span aria-hidden="true">🌸</span>
+  </button>
+</div>
+
+<div id="title"><span id="typed"></span><span class="cursor"></span></div>
+<canvas id="c"></canvas>
+
+<script>
+(function () {
+  var introEl = document.getElementById('intro');
+  var titleEl = document.getElementById('title');
+  var typedEl = document.getElementById('typed');
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
+
+  if (tg) {
+    try {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#12040a');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#12040a');
+    } catch (e) {}
+  }
+
+  var TITLE_TEXT = 'Люблю тебя ❤️';
+  var GLYPHS = '.:-=+*#%@';
+
+  var BLOOM_END = 2.2;
+  var DRIP_START = 9.2;
+  var FINISH_TIME = 14.5;
+
+  var W = 0, H = 0, dpr = 1;
+  var started = false;
+  var startTime = 0;
+  var dripped = false;
+  var finished = false;
+  var drops = [];
+  var heartCloud = [];
+
+  window.__startHeart = function () {
+    if (started) return;
+    started = true;
+    startTime = performance.now();
+    try {
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+    } catch (e) {}
+    introEl.classList.add('hidden');
+    titleEl.classList.add('visible');
+  };
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, isIOS ? 1.5 : 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.max(1, Math.floor(W * dpr));
+    canvas.height = Math.max(1, Math.floor(H * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function clamp(v, a, b) {
+    if (a === undefined) a = 0;
+    if (b === undefined) b = 1;
+    return Math.max(a, Math.min(b, v));
+  }
+  function ease(t) {
+    t = clamp(t);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  // Неявная 3D-функция сердца: f(x, y, z) <= 0 — внутри объёма
+  function heartSDF(x, y, z) {
+    var x2 = x * x;
+    var z2 = z * z;
+    var y2 = y * y;
+    var a = x2 + (9 / 4) * z2 + y2 - 1;
+    return a * a * a - x2 * y2 * y - (9 / 80) * z2 * y2 * y;
+  }
+
+  // Строим плотное объёмное облако точек (оболочка + внутренние слои для заполненности)
+  function buildHeartCloud() {
+    heartCloud = [];
+    var step = isIOS ? 0.082 : 0.066;
+    var eps = 0.025;
+
+    for (var y = -1.25; y <= 1.35; y += step) {
+      for (var x = -1.35; x <= 1.35; x += step) {
+        for (var z = -1.05; z <= 1.05; z += step) {
+          var f = heartSDF(x, y, z);
+          if (f > 0.02) continue;
+
+          // Оставляем поверхность и плотные внутренние слои, чтобы не было пустот
+          var isSurface = f > -0.24;
+          var isInner = !isSurface && Math.random() < (isIOS ? 0.16 : 0.24);
+          if (!isSurface && !isInner) continue;
+
+          // Градиент SDF = нормаль поверхности
+          var nx = heartSDF(x + eps, y, z) - heartSDF(x - eps, y, z);
+          var ny = heartSDF(x, y + eps, z) - heartSDF(x, y - eps, z);
+          var nz = heartSDF(x, y, z + eps) - heartSDF(x, y, z - eps);
+          var nl = Math.hypot(nx, ny, nz) || 1;
+          nx /= nl; ny /= nl; nz /= nl;
+
+          heartCloud.push({
+            x: x,
+            y: y,
+            z: z,
+            nx: nx,
+            ny: ny,
+            nz: nz,
+            inner: isInner ? 1 : 0,
+            delay: clamp((1.35 - y) * 0.16 + Math.abs(x) * 0.08, 0, 0.55)
+          });
+        }
+      }
+    }
+  }
+  buildHeartCloud();
+
+  var bokeh = [];
+  for (var bi = 0; bi < (isIOS ? 12 : 20); bi++) {
+    bokeh.push({
+      x: Math.random(),
+      y: Math.random(),
+      r: 1.5 + Math.random() * 4.5,
+      vx: (Math.random() - 0.5) * 0.008,
+      vy: -0.005 - Math.random() * 0.01,
+      alpha: 0.10 + Math.random() * 0.24
+    });
+  }
+
+  function drawBackground(dt) {
+    var grad = ctx.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, Math.max(W, H) * 0.72);
+    grad.addColorStop(0, '#3a091c');
+    grad.addColorStop(0.45, '#1d040f');
+    grad.addColorStop(1, '#0a0205');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    for (var i = 0; i < bokeh.length; i++) {
+      var b = bokeh[i];
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.y < -0.05) { b.y = 1.05; b.x = Math.random(); }
+      if (b.x < -0.05) b.x = 1.05;
+      if (b.x > 1.05) b.x = -0.05;
+      var gx = b.x * W, gy = b.y * H;
+      var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, b.r * 3);
+      g.addColorStop(0, 'rgba(255, 110, 155, ' + b.alpha + ')');
+      g.addColorStop(1, 'rgba(255, 60, 110, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(gx, gy, b.r * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Направление света (сверху-слева-вперёд)
+  var LX = -0.45, LY = 0.65, LZ = 0.61;
+  var LL = Math.hypot(LX, LY, LZ);
+  LX /= LL; LY /= LL; LZ /= LL;
+
+  function projectHeart(t) {
+    var bloom = ease(t / BLOOM_END);
+    var beat = 1 + Math.sin(t * 3.2) * 0.035 * Math.min(1, t / 1.4);
+    var scale = Math.min(W * 0.34, H * 0.27) * (0.35 + 0.65 * bloom) * beat;
+    var cx = W / 2;
+    var cy = H * 0.55;
+
+    var yaw = t * 0.58;
+    var tilt = Math.sin(t * 0.4) * 0.14;
+    var cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+    var ctilt = Math.cos(tilt), stilt = Math.sin(tilt);
+
+    var cell = Math.max(isIOS ? 7 : 6, Math.floor(Math.min(W, H) / 68));
+    var cols = Math.floor(W / cell);
+    var rows = Math.floor(H / cell);
+    var zbuf = new Float32Array(cols * rows);
+    for (var zi = 0; zi < zbuf.length; zi++) zbuf[zi] = -Infinity;
+    var cbuf = new Array(cols * rows);
+    var sbuf = new Float32Array(cols * rows);
+
+    for (var i = 0; i < heartCloud.length; i++) {
+      var p = heartCloud[i];
+      if (bloom < p.delay) continue;
+
+      // Поворот точки
+      var x1 = p.x * cyaw + p.z * syaw;
+      var z1 = -p.x * syaw + p.z * cyaw;
+      var y1 = p.y * ctilt - z1 * stilt;
+      var z2 = p.y * stilt + z1 * ctilt;
+
+      var gx = ((cx + x1 * scale) / cell) | 0;
+      var gy = ((cy - y1 * scale) / cell) | 0;
+      if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) continue;
+
+      var idx = gy * cols + gx;
+      if (z2 > zbuf[idx]) {
+        zbuf[idx] = z2;
+
+        // Поворот нормали
+        var nx1 = p.nx * cyaw + p.nz * syaw;
+        var nz1 = -p.nx * syaw + p.nz * cyaw;
+        var ny1 = p.ny * ctilt - nz1 * stilt;
+        var nz2 = p.ny * stilt + nz1 * ctilt;
+
+        var diff = Math.max(0, nx1 * LX + ny1 * LY + nz2 * LZ);
+        // Лёгкий блик (specular) + контур (rim)
+        var spec = Math.pow(Math.max(0, nz2 * 0.7 + ny1 * 0.5), 9) * 0.45;
+        var rim = Math.pow(1 - Math.abs(nz2), 2.2) * 0.25;
+        var ao = p.inner ? 0.42 : 1.0;
+
+        var shade = clamp((0.16 + diff * 0.78 + spec + rim) * ao);
+        var gi = Math.min(GLYPHS.length - 1, Math.floor(shade * (GLYPHS.length - 1)));
+
+        cbuf[idx] = GLYPHS[gi];
+        sbuf[idx] = shade;
+      }
+    }
+    return { cols: cols, rows: rows, cell: cell, cbuf: cbuf, sbuf: sbuf };
+  }
+
+  function spawnDrips(t) {
+    var frame = projectHeart(t);
+    drops = [];
+    for (var gy = 0; gy < frame.rows; gy++) {
+      for (var gx = 0; gx < frame.cols; gx++) {
+        var idx = gy * frame.cols + gx;
+        var ch = frame.cbuf[idx];
+        if (!ch) continue;
+        if (isIOS && Math.random() > 0.75) continue;
+
+        var x = gx * frame.cell + frame.cell / 2;
+        var y = gy * frame.cell + frame.cell / 2;
+        var normY = clamp(y / H);
+        var delay = (1 - normY) * 1.45 + Math.random() * 0.75;
+        drops.push({
+          x: x,
+          y: y,
+          baseX: x,
+          vy: 16 + Math.random() * 24,
+          gravity: 130 + Math.random() * 90,
+          swayAmp: 3 + Math.random() * 6,
+          swayFreq: 1.5 + Math.random() * 1.8,
+          phase: Math.random() * Math.PI * 2,
+          delay: delay,
+          alpha: 1,
+          shade: frame.sbuf[idx],
+          ch: ch,
+          size: frame.cell + 1
+        });
+      }
+    }
+  }
+
+  var lastTime = performance.now();
+  function loop(now) {
+    var dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    drawBackground(dt);
+
+    if (started && !finished) {
+      var t = (now - startTime) / 1000;
+      typedEl.textContent = TITLE_TEXT.slice(0, Math.min(TITLE_TEXT.length, Math.floor(t * 7)));
+
+      if (t < DRIP_START) {
+        var frame = projectHeart(t);
+        ctx.save();
+        ctx.font = 'bold ' + (frame.cell + 1) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (var gy = 0; gy < frame.rows; gy++) {
+          for (var gx = 0; gx < frame.cols; gx++) {
+            var idx = gy * frame.cols + gx;
+            var ch = frame.cbuf[idx];
+            if (!ch) continue;
+            var s = frame.sbuf[idx];
+            var r = Math.round(110 + s * 145);
+            var g = Math.round(5 + Math.pow(s, 1.85) * 125);
+            var b = Math.round(30 + Math.pow(s, 1.55) * 120);
+            ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+            ctx.fillText(ch, gx * frame.cell + frame.cell / 2, gy * frame.cell + frame.cell / 2);
+          }
+        }
+        ctx.restore();
+      } else {
+        if (!dripped) {
+          dripped = true;
+          spawnDrips(DRIP_START);
+        }
+
+        var dripAge = t - DRIP_START;
+        var alive = 0;
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (var i = 0; i < drops.length; i++) {
+          var d = drops[i];
+          if (dripAge < d.delay) {
+            ctx.globalAlpha = 1;
+            ctx.font = 'bold ' + d.size + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillStyle = 'rgb(' + Math.round(115 + d.shade * 140) + ', 22, 68)';
+            ctx.fillText(d.ch, d.x, d.y);
+            alive++;
+            continue;
+          }
+
+          d.vy += d.gravity * dt;
+          d.y += d.vy * dt;
+          var sway = Math.sin(t * d.swayFreq + d.phase) * d.swayAmp;
+          if (d.y > H * 0.72) {
+            d.alpha -= dt * 0.95;
+          }
+          if (d.alpha <= 0 || d.y > H + 40) continue;
+
+          alive++;
+          ctx.globalAlpha = clamp(d.alpha);
+          ctx.font = 'bold ' + d.size + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = 'rgb(' + Math.round(125 + d.shade * 130) + ', 24, 74)';
+          ctx.fillText(d.ch, d.baseX + sway, d.y);
+        }
+        ctx.restore();
+
+        if (alive === 0 || t >= FINISH_TIME) {
+          finished = true;
+        }
+      }
+    } else if (finished) {
+      typedEl.textContent = TITLE_TEXT;
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
